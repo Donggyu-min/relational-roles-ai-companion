@@ -22,12 +22,16 @@ The do-file expects three data files in the working directory:
 
 ## Condition indicators
 
-| Variable | Condition |
-|---|---|
-| `T1` | Control (casual conversation); reference category |
-| `T2` | Caregiving |
-| `T3` | Attachment |
-| `T4` | Affiliation |
+At the start of each analysis, `analysis.do` renames the original group indicators in the data files so that they match the manuscript:
+
+| Variable in `analysis.do` | Condition | Original indicator |
+|---|---|---|
+| `C` | Control (casual conversation); reference category | `T1` |
+| `T1` | Attachment | `T3` |
+| `T2` | Caregiving | `T2` |
+| `T3` | Affiliation | `T4` |
+
+Interactions with social isolation are named `T1Xisolation`, `T2Xisolation` and `T3Xisolation`.
 
 ## Structure of `analysis.do`
 

@@ -8,17 +8,42 @@
     conversation_data.dta user-conversation data
     imputed_data.dta      user-week panel with imputed post-dropout outcomes
 
-  Condition indicators:
-    T1 = control (casual conversation)
+  Condition indicators (renamed by the program -make_conditions- below so
+  that they match the manuscript):
+    C  = control (casual conversation; reference category)
+    T1 = attachment
     T2 = caregiving
-    T3 = attachment
-    T4 = affiliation
-  All models use T1 (control) as the reference category.
+    T3 = affiliation
 ==============================================================================*/
 
 version 14.1
 clear all
 set more off
+
+* Create condition indicators matching the manuscript
+*   C  = control (casual conversation; reference category)
+*   T1 = attachment
+*   T2 = caregiving
+*   T3 = affiliation
+* In the original data files, T1 = control, T2 = caregiving, T3 = attachment
+* and T4 = affiliation; they are renamed here.
+capture program drop make_conditions
+program define make_conditions
+    capture drop T?X*
+    rename T1 C
+    rename T3 T1
+    rename T4 T3
+    capture drop condition
+    gen condition = 1*C + 2*T1 + 3*T2 + 4*T3
+    label define condlbl 1 "C: Control" 2 "T1: Attachment" 3 "T2: Caregiving" 4 "T3: Affiliation", replace
+    label values condition condlbl
+    capture confirm variable isolation
+    if !_rc {
+        gen T1Xisolation = T1 * isolation
+        gen T2Xisolation = T2 * isolation
+        gen T3Xisolation = T3 * isolation
+    }
+end
 
 
 /*==============================================================================
@@ -26,6 +51,7 @@ set more off
 ==============================================================================*/
 
 use "survey_data.dta", clear
+make_conditions
 
 * One row per randomized user (enrolment wave)
 preserve
@@ -36,8 +62,8 @@ foreach v of varlist age_w male isolation init_merged_score_inverse        ///
         init_self_pos init_future_pos pre_message_cnt                      ///
         pre_message_length_avg pre_pos_avg pre_neg_avg {
     display _n "----- `v' -----"
-    tabstat `v', by(group_n) statistics(mean sd n) nototal
-    oneway `v' group_n
+    tabstat `v', by(condition) statistics(mean sd n) nototal
+    oneway `v' condition
 }
 restore
 
@@ -50,6 +76,7 @@ restore
 ==============================================================================*/
 
 use "conversation_data.dta", clear
+make_conditions
 
 * NOTE: replace the outcome, exposure and covariate names below with the
 * variable names used in conversation_data.dta.
@@ -57,11 +84,11 @@ global conv_controls age_w i.gender_n i.job_n tenure pre_message_cnt_ln
 
 foreach y in ai_support user_support shared_activity ///
              confiding confidence enjoyment {
-    poisson `y' T3 T2 T4 isolation pre_`y' $conv_controls, ///
+    poisson `y' T1 T2 T3 isolation pre_`y' $conv_controls, ///
         exposure(message_cnt) irr vce(cluster user_id)
     estimates store conv_`y'
 }
-estimates table conv_*, keep(T3 T2 T4 isolation) eform b(%9.3f) se(%9.3f) p(%9.3f) stats(N r2_p)
+estimates table conv_*, keep(T1 T2 T3 isolation) eform b(%9.3f) se(%9.3f) p(%9.3f) stats(N r2_p)
 
 
 /*==============================================================================
@@ -71,17 +98,18 @@ estimates table conv_*, keep(T3 T2 T4 isolation) eform b(%9.3f) se(%9.3f) p(%9.3
 ==============================================================================*/
 
 use "survey_data.dta", clear
+make_conditions
 xtset user_id_n stage
 
 global dv       dv_merged_score_inv_diff
 global controls isolation age_w i.gender_n pre_message_cnt_ln stage_conversation_cnt_ln i.stage i.week_n
 
 * ---- 3a. OLS -----------------------------------------------------------------
-regress $dv T3 T2 T4 $controls, vce(cluster user_id_n)
+regress $dv T1 T2 T3 $controls, vce(cluster user_id_n)
 estimates store main_ols
 
 * ---- 3b. Heckman two-step (selection: weekend survey notification) ----------
-heckman $dv T3 T2 T4 $controls, select(weekend_join $controls) twostep
+heckman $dv T1 T2 T3 $controls, select(weekend_join $controls) twostep
 estimates store main_heck
 
 * ---- 3c. Covariates for the attrition (censoring) models --------------------
@@ -114,20 +142,20 @@ program define trimw
 end
 
 * ---- 3d. IPCW weights: logistic regression ----------------------------------
-logit survey_join T2 T3 T4 i.stage $covariate
+logit survey_join T1 T2 T3 i.stage $covariate
 predict p_logit, pr
 gen w_logit = survey_join/p_logit + (1 - survey_join)/(1 - p_logit)
 trimw w_logit
 
 * ---- 3e. IPCW weights: Weibull accelerated failure time ---------------------
 stset stage, id(user_id_n) failure(survey_dropped)
-streg T2 T3 T4 $covariate, distribution(weibull)
+streg T1 T2 T3 $covariate, distribution(weibull)
 predict s_aft, surv
 gen w_aft = survey_join/s_aft + (1 - survey_join)/(1 - s_aft)
 trimw w_aft
 
 * ---- 3f. IPCW weights: Cox proportional hazards -----------------------------
-stcox T2 T3 T4 $covariate
+stcox T1 T2 T3 $covariate
 predict xb_cox, xb
 predict h0_cox, basechazard
 gen s_cox = exp(-h0_cox * exp(xb_cox))
@@ -137,12 +165,12 @@ stset, clear
 
 * ---- 3g. IPCW-weighted OLS ---------------------------------------------------
 foreach w in logit aft cox {
-    regress $dv T3 T2 T4 $controls [pw = w_`w'], vce(cluster user_id_n)
+    regress $dv T1 T2 T3 $controls [pw = w_`w'], vce(cluster user_id_n)
     estimates store main_`w'
 }
 
 estimates table main_ols main_heck main_logit main_aft main_cox, ///
-    keep(T3 T2 T4 isolation pre_message_cnt_ln stage_conversation_cnt_ln) ///
+    keep(T1 T2 T3 isolation pre_message_cnt_ln stage_conversation_cnt_ln) ///
     b(%9.3f) se(%9.3f) p(%9.3f) stats(N r2)
 
 
@@ -150,7 +178,7 @@ estimates table main_ols main_heck main_logit main_aft main_cox, ///
   4. Heterogeneity by social isolation (Table 3)
 ==============================================================================*/
 
-global hte T3 T2 T4 T3Xisolation T2Xisolation T4Xisolation
+global hte T1 T2 T3 T1Xisolation T2Xisolation T3Xisolation
 
 regress $dv $hte $controls, vce(cluster user_id_n)
 estimates store hte_ols
@@ -181,7 +209,7 @@ restore
 * ---- 5a. Holm correction across the three treatment contrasts (OLS) --------
 estimates restore main_ols
 local df = e(N_clust) - 1
-foreach t in T3 T2 T4 {
+foreach t in T1 T2 T3 {
     local p_`t' = 2 * ttail(`df', abs(_b[`t'] / _se[`t']))
     display "`t': b = " %6.3f _b[`t'] "  t(" `df' ") = " %5.2f _b[`t']/_se[`t'] "  P = " %6.4f `p_`t''
 }
@@ -194,7 +222,7 @@ quietly summarize $dv
 local sesoi = 0.1 * r(sd)
 display "SESOI (points) = " %6.3f `sesoi'
 estimates restore main_ols
-foreach t in T3 T4 {
+foreach t in T1 T3 {
     local t_low = (_b[`t'] + `sesoi') / _se[`t']
     local t_upp = (_b[`t'] - `sesoi') / _se[`t']
     display "`t': lower P = " %6.4f ttail(`df', `t_low') ///
@@ -219,12 +247,12 @@ gen days_since_join = (datetime_survey - join_date) / (1000*60*60*24)
 gen survey_wave = floor(days_since_join / 7) if survey_join == 1
 replace survey_wave = 1 if survey_wave < 1 & survey_join == 1
 replace survey_wave = 4 if survey_wave > 4 & survey_join == 1
-tabulate group_n survey_wave if survey_join == 1
+tabulate condition survey_wave if survey_join == 1
 
 preserve
 bysort user_id_n: egen any_survey = max(survey_join)
 duplicates drop user_id_n, force
-tabulate group_n any_survey, chi2 row
+tabulate condition any_survey, chi2 row
 restore
 
 
@@ -233,6 +261,7 @@ restore
 ==============================================================================*/
 
 use "imputed_data.dta", clear
+make_conditions
 
 global controls_imp isolation age_w pre_message_cnt_ln stage_conversation_cnt_ln i.gender_n i.stage i.abs_week
 
@@ -242,8 +271,8 @@ local i = 1
 foreach y in dv_merged_score_LOCF dv_merged_score_stage dv_merged_score_neg1_sus ///
              dv_merged_score_neg05_sus dv_merged_score_0_sus                  ///
              dv_merged_score_05_sus dv_merged_score_1_sus {
-    regress `y' T3 T2 T4 $controls_imp if sample == 1 & stage > 0, vce(cluster user_id)
+    regress `y' T1 T2 T3 $controls_imp if sample == 1 & stage > 0, vce(cluster user_id)
     estimates store imp_`i'
     local ++i
 }
-estimates table imp_*, keep(T3 T2 T4) b(%9.3f) se(%9.3f) p(%9.3f) stats(N r2)
+estimates table imp_*, keep(T1 T2 T3) b(%9.3f) se(%9.3f) p(%9.3f) stats(N r2)
