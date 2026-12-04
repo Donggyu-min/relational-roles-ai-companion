@@ -44,4 +44,4 @@ Interactions with social isolation are named `T1Xisolation`, `T2Xisolation` and 
 
 ## Contact
 
-Xitong Li (lix@hec.fr)
+Donggyu (David) Min (donggyu.min@kaist.ac.kr)
